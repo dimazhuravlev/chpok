@@ -15,12 +15,10 @@ struct RootView: View {
 
     private var isShowingGameOver: Bool { showGameOverDemo || vm.gameOver != nil }
     private var statusBarWantsDarkContent: Bool {
-        isShowingGameOver ? GameOverScreen.usesBlackText(for: paletteStore.colors) : paletteStore.isLight
+        isShowingGameOver
+            ? GameOverScreen.usesBlackText(for: GameOverScreen.backgroundColors(paletteStore))
+            : paletteStore.isLight
     }
-    /// Shown on shake (spec 32), but only during active play — the palette
-    /// sheet has no business appearing over the game-over screen, which has
-    /// its own dedicated full-screen presentation and transition.
-    @State private var showPaletteSheet = false
     /// Sheet with ready-made palette sets (spec 56): the `settings` button
     /// (spec 71), or launch with `-showPaletteSets`.
     @State private var showPaletteSets = CommandLine.arguments.contains("-showPaletteSets")
@@ -161,7 +159,7 @@ struct RootView: View {
         // The icon follows the palette set (spec 66): at launch and on
         // return, unless a palette sheet is open — it syncs when that closes.
         .onChange(of: scenePhase, initial: true) { _, phase in
-            if phase == .active, !showPaletteSheet, !showPaletteSets { HomeScreenIcon.sync() }
+            if phase == .active, !showPaletteSets { HomeScreenIcon.sync() }
         }
         // Live repaint (spec 32 step 3): whenever the palette changes, push
         // the new colors onto every bubble node that already exists instead
@@ -170,13 +168,6 @@ struct RootView: View {
         // scene repaints both.
         .onChange(of: paletteStore.colors) { _ in vm.scene?.repaintBubbles() }
         .onChange(of: paletteStore.background) { vm.scene?.repaintBubbles() }
-        .onShake {
-            guard vm.gameOver == nil else { return }
-            showPaletteSheet = true
-        }
-        .sheet(isPresented: $showPaletteSheet, onDismiss: HomeScreenIcon.sync) {
-            PaletteSheet()
-        }
         .sheet(isPresented: $showPaletteSets, onDismiss: HomeScreenIcon.sync) {
             PaletteSetsSheet()
         }

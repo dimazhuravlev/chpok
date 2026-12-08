@@ -12,10 +12,12 @@ private struct PaletteSheetHeightKey: PreferenceKey {
     }
 }
 
-/// Bottom sheet for customizing bubble colors (spec 32), opened by shaking
-/// the device (see `ShakeDetector`/`RootView`). Six circles, each filled
+/// Bottom sheet for customizing bubble colors (spec 32), opened by a long
+/// press on the set in play in the sets sheet's icon carousel (spec 96; by
+/// shaking the device before). Six circles, each filled
 /// with its slot's current color; tapping one opens the system color picker
-/// so the player can replace it. `reset colors` restores the original six.
+/// so the player can replace it. `reset colors` restores the six of the set
+/// they came from (`PaletteStore.baseSetId`, spec 97).
 /// Chrome (background material, corner rounding, drag indicator) is the
 /// system default for a sheet — nothing custom-drawn on top of it, and
 /// dismissal is the standard swipe-down/drag-indicator gesture only.
@@ -57,7 +59,7 @@ struct PaletteSheet: View {
 
             Button("reset colors") {
                 Haptics.shared.buttonTapped()
-                store.resetToDefaults()
+                store.resetToBaseSet()
             }
             .font(.appSemiBold(32))
             .tint(.primary)
@@ -66,7 +68,7 @@ struct PaletteSheet: View {
             // Dimmed when there's nothing to reset (owner feedback); still
             // tappable — resetting an already-default palette to itself is
             // harmless, so disabling it isn't worth the extra state.
-            .opacity(store.isDefault ? 0.3 : 1.0)
+            .opacity(store.matchesBaseSet ? 0.3 : 1.0)
             .accessibilityIdentifier("resetPaletteButton")
             .padding(.top, 32)
             .padding(.bottom, 0)

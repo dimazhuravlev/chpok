@@ -30,6 +30,8 @@ struct PaletteSetsSheet: View {
     /// shows.
     private static let handleSize = CGSize(width: 40, height: 5)
     private static let handleTop: CGFloat = 5
+    /// The color editor (`PaletteSheet`), over this sheet.
+    @State private var showColorEditor = false
     /// The content's own height, which the sheet's height follows.
     @State private var contentHeight: CGFloat = 320
 
@@ -45,7 +47,9 @@ struct PaletteSetsSheet: View {
             .padding(.horizontal, Self.sliderInset)
             .padding(.top, Self.sliderInset)
 
-            IconCarousel()
+            // A long press on the set in play opens the color editor over
+            // this sheet (spec 96; a shake did before).
+            IconCarousel(onLongPressMiddle: { showColorEditor = true })
                 .padding(.top, 32)
                 .padding(.bottom, 12)
         }
@@ -78,6 +82,7 @@ struct PaletteSetsSheet: View {
         .presentationCornerRadius(52)
         .presentationBackgroundInteraction(.enabled(upThrough: .height(contentHeight)))
         .preferredColorScheme(store.isLight ? .light : .dark)
+        .sheet(isPresented: $showColorEditor) { PaletteSheet() }
     }
 
     /// The slider's value; it ticks on its own (`CapsuleSlider`).

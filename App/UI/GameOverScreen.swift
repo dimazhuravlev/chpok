@@ -2,7 +2,8 @@ import SwiftUI
 import BubbleShooterCore
 
 /// Full-screen game-over screen (spec 26, reworked to the owner's mockups in
-/// spec 36): the background pulses through all six bubble colors, and the
+/// spec 36): the background pulses through the bubble colors — all six but
+/// pure white and pure black (`backgroundColors`, spec 95) — and the
 /// content is the win/lose title at the top, the new-game button at the
 /// bottom and the result lines at the center of the screen: the time
 /// (`new best time` when this match set the personal best, plain `time`
@@ -18,7 +19,6 @@ struct GameOverScreen: View {
     @State private var colorIndex = 0
     @State private var timer: Timer?
 
-    private static let colors = BubbleColor.allCases
     // Background color-cycling timing — tweak both together, one edit each.
     /// How long a color stays fully settled before crossfading to the next.
     private static let pureHoldDuration: TimeInterval = 0.3
@@ -26,7 +26,7 @@ struct GameOverScreen: View {
     /// so every step spends part of its time on a pure palette color instead
     /// of always mid-blend).
     private static let transitionDuration: TimeInterval = 0.2
-    /// Time between color steps; a full six-color loop takes 6x this.
+    /// Time between color steps; a full loop takes this once per color.
     private static let stepInterval = pureHoldDuration + transitionDuration
     /// Top padding for the title, from the top safe area — one grid step
     /// (32pt) below the HUD header's own 16pt so it clears the camera
@@ -43,8 +43,21 @@ struct GameOverScreen: View {
     /// Opacity of the standing-record line.
     private static let previousBestOpacity: Double = 0.3
 
+    /// The colors the background pulses through, as shown on the board: the
+    /// set's six less any that is pure white or pure black, authored or as
+    /// shown (spec 95) — a flash of either reads as a blank screen, not a
+    /// bubble color. All six if that left none.
+    static func backgroundColors(_ store: PaletteStore) -> [UInt32] {
+        let neutral: Set<UInt32> = [0xFFFFFF, 0x000000]
+        let authored = store.authoredColors
+        let kept = store.colors.indices.filter {
+            !neutral.contains(store.colors[$0]) && !($0 < authored.count && neutral.contains(authored[$0]))
+        }
+        return kept.isEmpty ? store.colors : kept.map { store.colors[$0] }
+    }
+
     /// Black or white, one for the whole set: whichever has the larger
-    /// minimum WCAG contrast over all six colors (black for `chpok`).
+    /// minimum WCAG contrast over the colors given (black for `chpok`).
     static func textColor(for colors: [UInt32]) -> Color {
         func linear(_ byte: UInt32) -> Double {
             let c = Double(byte & 0xFF) / 255
@@ -61,11 +74,12 @@ struct GameOverScreen: View {
         textColor(for: colors) == .black
     }
 
-    private var textColor: Color { Self.textColor(for: paletteStore.colors) }
+    private var backgroundColors: [UInt32] { Self.backgroundColors(paletteStore) }
+    private var textColor: Color { Self.textColor(for: backgroundColors) }
 
     var body: some View {
         ZStack {
-            Color(uiColor: Palette.displayColor(for: Self.colors[colorIndex]))
+            Color(uiColor: Palette.display(backgroundColors[colorIndex % backgroundColors.count]))
                 .ignoresSafeArea()
 
             VStack {
@@ -132,7 +146,7 @@ struct GameOverScreen: View {
     private func startCycling() {
         timer = Timer.scheduledTimer(withTimeInterval: Self.stepInterval, repeats: true) { _ in
             withAnimation(.easeInOut(duration: Self.transitionDuration)) {
-                colorIndex = (colorIndex + 1) % Self.colors.count
+                colorIndex = (colorIndex + 1) % max(1, backgroundColors.count)
             }
         }
     }

@@ -21,6 +21,10 @@ final class PaletteStore: ObservableObject {
     /// Id of the `PaletteSet` last applied; `nil` once a single color has
     /// been edited by hand.
     @Published private(set) var selectedSetId: String?
+    /// The set the colors came from: the last applied, kept through edits by
+    /// hand (spec 97). Reset goes back to it, the icon carousel opens on it
+    /// and the home-screen icon stays its.
+    @Published private(set) var baseSetId: String
     /// The background slider (spec 64): OKLab lightness of the grey
     /// background, 0 black … 1 white. Independent of the palette — every
     /// palette is stored for black and adapted to it.
@@ -57,9 +61,11 @@ final class PaletteStore: ObservableObject {
         }
         let lightness = saved?.backgroundLightness ?? 0
         let adaptation = BackgroundAdaptation(palette: colors)
+        let baseId = setId ?? saved?.baseSetId
         self.storedColors = colors
         self.adaptation = adaptation
         self.selectedSetId = setId
+        self.baseSetId = PaletteSet.all.first { $0.id == baseId }?.id ?? PaletteSet.default.id
         self.backgroundLightness = lightness
         self.colors = adaptation.colors(lightness: lightness)
         self.background = BackgroundAdaptation.background(lightness: lightness)
@@ -88,18 +94,26 @@ final class PaletteStore: ObservableObject {
 
     /// Slot color for SwiftUI, matching what the scene shows — see
     /// `Palette.display(_:)`.
+    /// The six colors as authored, before `BackgroundAdaptation`.
+    var authoredColors: [UInt32] { storedColors }
+
     func displayColor(for bubbleColor: BubbleColor) -> UIColor {
         Palette.display(colors[bubbleColor.rawValue])
     }
 
-    /// Whether every slot currently matches `Palette.defaultBubbleColors`,
-    /// compared by actual value rather than by "has the player touched
-    /// anything" — dialing a color back to its original value by hand counts
-    /// as default again. Drives the dimmed state of "reset colors" (owner
-    /// feedback on spec 32): nothing to reset, nothing to draw attention to.
-    /// Independent of the background: resetting doesn't touch it.
-    var isDefault: Bool {
-        storedColors == Palette.defaultBubbleColors
+    /// The set the colors came from (`baseSetId`).
+    var baseSet: PaletteSet {
+        PaletteSet.all.first { $0.id == baseSetId } ?? .default
+    }
+
+    /// Whether every slot currently matches the base set's colors, compared
+    /// by actual value rather than by "has the player touched anything" —
+    /// dialing a color back to its set's value by hand counts as untouched
+    /// again. Drives the dimmed state of "reset colors" (owner feedback on
+    /// spec 32): nothing to reset, nothing to draw attention to. Independent
+    /// of the background: resetting doesn't touch it.
+    var matchesBaseSet: Bool {
+        storedColors == baseSet.colors
     }
 
     /// Sets the color for one slot from a (possibly translucent) system
@@ -126,6 +140,7 @@ final class PaletteStore: ObservableObject {
         storedColors = set.colors
         adaptation = BackgroundAdaptation(palette: storedColors)
         selectedSetId = set.id
+        baseSetId = set.id
         refresh()
         persist()
     }
@@ -145,9 +160,10 @@ final class PaletteStore: ObservableObject {
         persist()
     }
 
-    /// Restores the default set (`PaletteSet.default`).
-    func resetToDefaults() {
-        apply(.default)
+    /// Undoes edits by hand: back to the colors of the set they started
+    /// from (spec 97; the default set before).
+    func resetToBaseSet() {
+        apply(baseSet)
     }
 
     /// Reads and decodes the palette file: an object `{colors, set,
@@ -157,7 +173,9 @@ final class PaletteStore: ObservableObject {
     /// `nil` for "no file" *or* "file exists but is corrupt/wrong shape" — in
     /// the latter case the bad file is deleted so the next save starts clean
     /// (same contract as `GameSaveStore.load()`).
-    private static func load(from fileURL: URL) -> (colors: [UInt32], setId: String?, backgroundLightness: Double)? {
+    private static func load(
+        from fileURL: URL
+    ) -> (colors: [UInt32], setId: String?, baseSetId: String?, backgroundLightness: Double)? {
         guard let data = try? Data(contentsOf: fileURL) else { return nil }
         do {
             let file: FileFormat
@@ -177,7 +195,7 @@ final class PaletteStore: ObservableObject {
                 values.append(value)
             }
             let lightness = file.backgroundLightness ?? (file.appearance == "light" ? 1 : 0)
-            return (values, file.set, min(1, max(0, lightness)))
+            return (values, file.set, file.base, min(1, max(0, lightness)))
         } catch {
             try? FileManager.default.removeItem(at: fileURL)
             return nil
@@ -188,12 +206,14 @@ final class PaletteStore: ObservableObject {
     private struct FileFormat: Codable {
         var colors: [String]
         var set: String?
+        /// `baseSetId`; absent in files from before spec 97.
+        var base: String?
         var backgroundLightness: Double?
         var appearance: String?
     }
 
     /// Writes the palette atomically as `{"colors": [six "RRGGBB"], "set": id
-    /// or null, "backgroundLightness": 0…1}` — colors as stored, i.e. for
+    /// or null, "base": id, "backgroundLightness": 0…1}` — colors as stored, i.e. for
     /// black. Never throws — failures are logged and the previous file (if
     /// any) is left in place, same contract as `GameSaveStore.save(_:)`.
     private func persist() {
@@ -203,6 +223,7 @@ final class PaletteStore: ObservableObject {
             let file = FileFormat(
                 colors: storedColors.map { String(format: "%06X", $0) },
                 set: selectedSetId,
+                base: baseSetId,
                 backgroundLightness: backgroundLightness
             )
             let data = try JSONEncoder().encode(file)
