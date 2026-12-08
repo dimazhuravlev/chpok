@@ -42,19 +42,36 @@ enum Palette {
     }
 
     /// Whether the game scene's layer is tagged Display P3, so hex values
-    /// are read as P3 everywhere. On an iPhone 13 Pro with iOS 18.6 the
-    /// P3-tagged SpriteKit layer comes out washed out on the panel, as if
-    /// under a grey veil, while screenshots look right (spec 63) — so the
-    /// relabel is used only from iOS 26, where it was checked on a device;
-    /// earlier systems stay sRGB. Launch arguments `-displayP3` and
+    /// are read as P3 everywhere. On an iPhone 13 Pro with iOS 18.6 and an
+    /// iPhone 16 Pro with iOS 27.2.1 the P3-tagged SpriteKit layer comes out
+    /// washed out on the panel, as if under a grey veil, while screenshots
+    /// look right (spec 63); an iPhone 17 Pro shows it right on iOS 26 and
+    /// 27.2.1 alike. So it's the hardware, not the system: the relabel is
+    /// used only from the iPhone 17 on (model identifier `iPhone18,x` and
+    /// up), everything else stays sRGB. Launch arguments `-displayP3` and
     /// `-noDisplayP3` force either way, to compare on a device.
     static let usesDisplayP3: Bool = {
         let arguments = CommandLine.arguments
         if arguments.contains("-noDisplayP3") { return false }
         if arguments.contains("-displayP3") { return true }
-        if #available(iOS 26, *) { return true }
-        return false
+        return (iPhoneGeneration ?? 0) >= 18
     }()
+
+    /// The major number of the model identifier (`iPhone18,1` → 18; in the
+    /// simulator, the simulated model's), `nil` on anything but an iPhone.
+    private static var iPhoneGeneration: Int? {
+        var identifier = ProcessInfo.processInfo.environment["SIMULATOR_MODEL_IDENTIFIER"]
+        if identifier == nil {
+            var info = utsname()
+            uname(&info)
+            identifier = withUnsafeBytes(of: &info.machine) { raw in
+                String(decoding: raw.prefix { $0 != 0 }, as: UTF8.self)
+            }
+        }
+        let prefix = "iPhone"
+        guard let identifier, identifier.hasPrefix(prefix) else { return nil }
+        return Int(identifier.dropFirst(prefix.count).prefix { $0.isNumber })
+    }
 
     /// The color SwiftUI should draw for `hex` to match the game scene: the
     /// same numbers, read as Display P3 (or sRGB, see `usesDisplayP3`).
