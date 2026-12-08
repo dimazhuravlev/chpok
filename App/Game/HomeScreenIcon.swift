@@ -14,7 +14,8 @@ import UIKit
 enum HomeScreenIcon {
     static func sync() {
         let app = UIApplication.shared
-        guard app.supportsAlternateIcons, let setId = PaletteStore.shared.selectedSetId else { return }
+        guard app.supportsAlternateIcons else { return }
+        let setId = PaletteStore.shared.baseSetId
         let name = setId == PaletteSet.default.id ? nil : "AppIcon-\(setId)"
         guard app.alternateIconName != name else { return }
         app.setAlternateIconName(name) { error in

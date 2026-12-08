@@ -4,7 +4,9 @@ import SwiftUI
 /// 83), each in its set's colors on the current background (spec 80,
 /// `AppIconView`). The icon that rests in the middle, inside a ring that
 /// stays put, is the set in play: picked as it gets there, so the board
-/// behind the sheet repaints live as the icons go by. Drag it, or tap an
+/// behind the sheet repaints live as the icons go by. A long press on that
+/// middle icon opens the color editor (`onLongPressMiddle`, spec 96). Drag
+/// it, or tap an
 /// icon to bring it to the middle. Opens on the selected set.
 ///
 /// Not a scroll view: the row is one number, `position` — which icon is in
@@ -35,6 +37,9 @@ struct IconCarousel: View {
     private static let settle = Animation.spring(response: 0.45, dampingFraction: 0.86)
     /// Finger travel within which a press is a tap.
     private static let tapSlop: CGFloat = 8
+    /// How long a still press on the middle icon takes to count as a long
+    /// press.
+    private static let longPressDuration: TimeInterval = 0.5
 
     /// Every set's adaptation, built once: the icons recolor on every
     /// slider step.
@@ -53,9 +58,19 @@ struct IconCarousel: View {
     /// middle of a drag, each time restarting the count from where the row
     /// had got to, so the row ran several icons ahead of the finger.)
     @State private var dragStart: (location: CGPoint, position: Double)?
+    /// The long press waiting to go off, while the finger stays still on the
+    /// middle icon.
+    @State private var longPressWork: DispatchWorkItem?
+    /// The press in progress went off as a long press: its lift is no tap.
+    @State private var didLongPress = false
 
-    init() {
-        let index = PaletteSet.all.firstIndex { $0.id == PaletteStore.shared.selectedSetId } ?? 0
+    /// A long press on the icon in the middle — the set in play (spec 96).
+    let onLongPressMiddle: () -> Void
+
+    init(onLongPressMiddle: @escaping () -> Void = {}) {
+        self.onLongPressMiddle = onLongPressMiddle
+        // The set the colors came from, edited by hand or not (spec 97).
+        let index = PaletteSet.all.firstIndex { $0.id == PaletteStore.shared.baseSetId } ?? 0
         _position = State(initialValue: Double(index))
         _picked = State(initialValue: index)
     }
@@ -88,14 +103,26 @@ struct IconCarousel: View {
             .onChanged { gesture in
                 if dragStart?.location != gesture.startLocation {
                     dragStart = (gesture.startLocation, position)
+                    armLongPress(at: gesture.startLocation, width: width)
                 }
-                guard let start = dragStart?.position else { return }
+                if !Self.isStill(gesture.translation) {
+                    longPressWork?.cancel()
+                    longPressWork = nil
+                }
+                guard !didLongPress, let start = dragStart?.position else { return }
                 position = start - Double(gesture.translation.width / Self.step)
                 pick(Int(position.rounded()))
             }
             .onEnded { gesture in
                 dragStart = nil
-                if abs(gesture.translation.width) < Self.tapSlop, abs(gesture.translation.height) < Self.tapSlop {
+                longPressWork?.cancel()
+                longPressWork = nil
+                if didLongPress {
+                    didLongPress = false
+                    settle(at: position.rounded())
+                    return
+                }
+                if Self.isStill(gesture.translation) {
                     let across = Double((gesture.location.x - width / 2) / Self.step)
                     bring(Int((position + across).rounded()))
                     return
@@ -107,6 +134,30 @@ struct IconCarousel: View {
                 )
                 settle(at: (position - min(Self.maxFling, max(-Self.maxFling, momentum))).rounded())
             }
+    }
+
+    private static func isStill(_ translation: CGSize) -> Bool {
+        abs(translation.width) < tapSlop && abs(translation.height) < tapSlop
+    }
+
+    /// Starts the long-press clock for a press on the middle icon; a press
+    /// anywhere else, or one that moves, never goes off.
+    private func armLongPress(at location: CGPoint, width: CGFloat) {
+        longPressWork?.cancel()
+        didLongPress = false
+        guard abs(location.x - width / 2) <= Self.iconSize / 2 else {
+            longPressWork = nil
+            return
+        }
+        let work = DispatchWorkItem {
+            longPressWork = nil
+            guard dragStart != nil else { return }
+            didLongPress = true
+            Haptics.shared.buttonTapped()
+            onLongPressMiddle()
+        }
+        longPressWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.longPressDuration, execute: work)
     }
 
     private func settle(at target: Double) {
