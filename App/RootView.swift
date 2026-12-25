@@ -5,6 +5,8 @@ struct RootView: View {
     @StateObject var vm = GameViewModel()
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var paletteStore = PaletteStore.shared
+    /// Grey-veil diagnostics (temporary, see `OutputVariant`).
+    @ObservedObject private var output = OutputVariants.shared
     /// Debug entry point: launching with `-showGameOverDemo` shows
     /// `GameOverScreen` immediately with sample data — the "win with a new
     /// record" mockup of spec 36 (score 45062, time 05:21, previous best
@@ -40,12 +42,26 @@ struct RootView: View {
                     // Hidden while the board goes out and comes in (spec 69).
                     .opacity(vm.headerOpacity)
                     .accessibilityHidden(vm.headerOpacity == 0)
+                    .overlay {
+                        Color.clear
+                            .frame(width: 140, height: 48)
+                            .contentShape(Rectangle())
+                            .onLongPressGesture {
+                                Haptics.shared.buttonTapped()
+                                output.next(in: vm.scene?.view)
+                            }
+                            .accessibilityHidden(true)
+                    }
                     // Over the scene, which is drawn on up under it.
                     .zIndex(1)
                 GeometryReader { geo in
                     ZStack {
                         if let scene = vm.scene {
-                            SpriteView(scene: scene, options: [.ignoresSiblingOrder])
+                            SpriteView(
+                                scene: scene,
+                                options: output.current == .transparentLayer
+                                    ? [.ignoresSiblingOrder, .allowsTransparency] : [.ignoresSiblingOrder]
+                            )
                                 // Drawn on up to the top of the screen, under
                                 // the header, so a new board pours in from
                                 // there (spec 69); the board stays put.
@@ -53,6 +69,8 @@ struct RootView: View {
                                 // And out over the side margins, so a bubble
                                 // at a wall isn't cut off (spec 72).
                                 .padding(.horizontal, -Self.boardSideMargin)
+                                .padding(output.current == .inset ? 1 : 0)
+                                .opacity(output.current == .noScene ? 0 : 1)
                         } else {
                             Color(uiColor: Palette.displayBackground)
                         }
@@ -134,6 +152,21 @@ struct RootView: View {
             } else if let info = vm.gameOver {
                 GameOverScreen(info: info, onNewGame: vm.dismissGameOver)
                     .transition(.opacity)
+            }
+
+            if output.current == .blendOnTop {
+                Color.black
+                    .blendMode(.plusLighter)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            if output.showsLabel {
+                Text(verbatim: output.label)
+                    .font(.appSemiBold(22))
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(foreground)
+                    .allowsHitTesting(false)
             }
 
             // The sets sheet leaves the board undimmed behind it, which

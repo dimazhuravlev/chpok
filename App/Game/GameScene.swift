@@ -295,6 +295,16 @@ final class GameScene: SKScene {
         if Palette.usesDisplayP3 {
             (view.layer as? CAMetalLayer)?.colorspace = CGColorSpace(name: CGColorSpace.displayP3)
         }
+        #if DEBUG
+        OutputVariants.shared.dump(view, "before")
+        #endif
+        // Grey-veil diagnostics; nothing to change in the normal state.
+        if OutputVariants.shared.current != .asIs { OutputVariants.shared.apply(to: view) }
+        #if DEBUG
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak view] in
+            if let view { OutputVariants.shared.dump(view, "after 3s") }
+        }
+        #endif
 
         if trajectoryNode.parent == nil { addChild(trajectoryNode) }
 
