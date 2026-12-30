@@ -1,10 +1,9 @@
 import CoreGraphics
 
 /// Draws the aim line the way a hand with a pen would: every stretch bows a
-/// little to one side and trembles, the ink is thicker here and thinner
-/// there, and a quick arrowhead ends it. Only the look is loose — the line
-/// still turns exactly where the shot meets a wall, and its tip is exactly
-/// where the shot arrives.
+/// little to one side and trembles, and the ink is thicker here and thinner
+/// there. Only the look is loose — the line still turns exactly where the
+/// shot meets a wall, and ends exactly where the shot arrives.
 ///
 /// Everything is a function of `seed`, `pose` and the distance along a
 /// stretch, with nothing random per call: while the finger slides, the same
@@ -31,10 +30,9 @@ struct HandDrawnLine {
     /// each as how far it strays and over what length.
     private static let drift: (size: CGFloat, length: CGFloat) = (1.1, 64)
     private static let shake: (size: CGFloat, length: CGFloat) = (0.45, 19)
-    /// The quiver: how far a pose strays from the stroke they all trace, over
-    /// what length, and how far it turns the sides of the arrowhead.
+    /// The quiver: how far a pose strays from the stroke they all trace, and
+    /// over what length.
     private static let quiver: (size: CGFloat, length: CGFloat) = (0.5, 24)
-    private static let arrowQuiver: CGFloat = 0.05
     /// Tremble and quiver die out over this length toward both ends of a stretch.
     private static let steadyLength: CGFloat = 26
     /// How much thicker than the pen itself the line gets.
@@ -45,19 +43,12 @@ struct HandDrawnLine {
     /// a flat shot started the turn far short of the wall, and the zigzag
     /// looked narrower than the board.
     private static let cornerCut: CGFloat = 5.5
-    /// The two sides of the arrowhead, uneven as in a quick sketch: length
-    /// and angle off the line, the angle give or take `arrowSway`.
-    private static let arrowLeft: (length: CGFloat, angle: CGFloat) = (11, 0.62)
-    private static let arrowRight: (length: CGFloat, angle: CGFloat) = (9, 0.54)
-    private static let arrowSway: CGFloat = 0.12
-    /// The arrowhead points the way the line goes over this last length.
-    private static let arrowRun: CGFloat = 12
     /// Distance between the points of a stretch.
     private static let step: CGFloat = 8
 
     /// The pen strokes, as polylines, that draw a line through `corners`:
-    /// the line, the same line gone over again a hair to the side (where the
-    /// two part, the ink is thicker), and the arrowhead.
+    /// the line, and the same line gone over again a hair to the side (where
+    /// the two part, the ink is thicker).
     func strokes(through corners: [CGPoint]) -> [[CGPoint]] {
         var line: [CGPoint] = []
         var ink: [CGPoint] = []
@@ -98,7 +89,7 @@ struct HandDrawnLine {
             }
         }
         guard line.count > 1 else { return [] }
-        return [line, ink, arrowhead(of: line)]
+        return [line, ink]
     }
 
     /// Rounds a bounce: carries `line` on from its last point almost to
@@ -110,19 +101,6 @@ struct HandDrawnLine {
             line.append(CGPoint(x: a * start.x + b * corner.x + c * end.x,
                                 y: a * start.y + b * corner.y + c * end.y))
         }
-    }
-
-    /// One side, the tip at the end of `line`, the other side.
-    private func arrowhead(of line: [CGPoint]) -> [CGPoint] {
-        let tip = line[line.count - 1]
-        let back = line.last { hypot($0.x - tip.x, $0.y - tip.y) >= Self.arrowRun } ?? line[0]
-        let heading = atan2(back.y - tip.y, back.x - tip.x)
-        func end(_ side: (length: CGFloat, angle: CGFloat), _ sign: CGFloat, _ index: Int) -> CGPoint {
-            let angle = heading + sign * (side.angle + Self.arrowSway * noise(.arrow, index, at: 0)
-                + Self.arrowQuiver * noise(.arrowQuiver, index, at: CGFloat(pose)))
-            return CGPoint(x: tip.x + side.length * cos(angle), y: tip.y + side.length * sin(angle))
-        }
-        return [end(Self.arrowLeft, -1, 0), tip, end(Self.arrowRight, 1, 1)]
     }
 
     /// How far the hand strays off stretch `index`, `s` along it. None at
@@ -138,7 +116,7 @@ struct HandDrawnLine {
     // MARK: - Noise
 
     private enum Channel: UInt64 {
-        case bow, drift, shake, ink, arrow, quiver, arrowQuiver
+        case bow, drift, shake, ink, quiver
     }
 
     /// Smooth noise in -1...1: a value of its own at every whole `x`, eased

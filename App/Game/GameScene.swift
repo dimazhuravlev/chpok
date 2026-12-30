@@ -188,9 +188,9 @@ final class GameScene: SKScene {
     /// otherwise.
     private var aimPoint: CGPoint?
     /// The predicted path of the shot (`GameEngine.predictedPath`), drawn
-    /// while the finger is down as a pen sketch (`HandDrawnLine`), an arrow
-    /// from just off the ready bubble to where the shot would arrive. Below
-    /// the bubbles.
+    /// while the finger is down as a pen sketch (`HandDrawnLine`), from just
+    /// off the ready bubble to where the shot would arrive. Below the
+    /// bubbles.
     private lazy var trajectoryNode: SKShapeNode = {
         let node = SKShapeNode()
         node.zPosition = 5
@@ -420,10 +420,10 @@ final class GameScene: SKScene {
             // ceiling has one more point just short of it, a kink no hand
             // would draw.
             // And the engine's last step can end past a wall, by about half
-            // a bubble, before the bubble snaps into its cell; the arrow
+            // a bubble, before the bubble snaps into its cell; the line
             // stays on the board.
-            let tip = Vec2(x: min(max(last.x, GameConsts.leftBoardBorder), GameConsts.rightBoardBorder), y: last.y)
-            let corners = [first] + points.dropFirst().dropLast().filter(Self.isOnWall) + [tip]
+            let end = Vec2(x: min(max(last.x, GameConsts.leftBoardBorder), GameConsts.rightBoardBorder), y: last.y)
+            let corners = [first] + points.dropFirst().dropLast().filter(Self.isOnWall) + [end]
             let path = CGMutablePath()
             for stroke in trajectoryHand.strokes(through: corners.map(geometry.scenePoint)) {
                 path.addLines(between: stroke)
