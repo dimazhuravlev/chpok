@@ -19,6 +19,7 @@ The project is built, tested and run through the scripts in `scripts/`. Each one
 | `scripts/run-gameover-demo.sh` | Same as `run-sim.sh`, but launches with `-showGameOverDemo` so the app opens straight into the fullscreen game-over screen (sample data) instead of a fresh board — useful for eyeballing that screen without playing a match to the end. |
 | `scripts/test-core.sh` | Runs the core engine's unit tests (`swift test` in `Packages/BubbleShooterCore`). |
 | `scripts/test-ui.sh` | Builds and runs the UI test bundle (`BubbleShooterUITests`) on the simulator via `xcodebuild test`. Log: `build/xcodebuild-test.log`. |
+| `scripts/testflight.sh` | Archives and uploads to TestFlight with an App Store Connect API key, no Xcode UI and no certificates; what the TestFlight workflow runs. `--archive-only` stops before signing. |
 | `scripts/make-app-icon.py` | Draws the app icons, one per palette set: a circle of one set color on another (each set's `icon` pair in `PaletteSets.swift`; the sets sheet draws the same icons in-app, `AppIconView`). The default set — the first in `PaletteSet.all` — gets the primary icon, the others alternate icons the app switches to with the set. Re-run after adding a set or changing its colors or icon pair. |
 
 Run them in that rough order (`test-core` → `build` → `test-ui` → `run-sim`) for a full check of a change.
@@ -31,7 +32,21 @@ Simulator builds are intentionally unsigned. To install on a real device: run `x
 
 Version and build number are set in `project.yml`, under the `BubbleShooter` target's settings: `MARKETING_VERSION` (the user-facing version shown in the App Store, e.g. `1.0`) and `CURRENT_PROJECT_VERSION` (the build number). The build number is set by hand — bump `CURRENT_PROJECT_VERSION` before every new upload to TestFlight; App Store Connect rejects a re-upload of the same build number for a given version.
 
-### Publishing to TestFlight
+### Publishing to TestFlight from GitHub
+
+No Mac needed: the **TestFlight** workflow (`.github/workflows/testflight.yml`) archives, signs and uploads on GitHub's macOS runners.
+
+Once, set three repository secrets (Settings → Secrets and variables → Actions) from an App Store Connect API key — a *team* key with the **Admin** role, which signing for distribution needs (App Store Connect → Users and Access → Integrations → App Store Connect API):
+
+| Secret | What |
+|---|---|
+| `ASC_KEY_ID` | The key's ID |
+| `ASC_ISSUER_ID` | The issuer ID, shown above the list of keys |
+| `ASC_KEY_P8` | The whole text of the downloaded `.p8` file, `BEGIN`/`END` lines included |
+
+Then, for every upload: bump `CURRENT_PROJECT_VERSION` in `project.yml` on `main`, and run Actions → TestFlight → **Run workflow**. The **Build** workflow (`.github/workflows/build.yml`) runs the core tests and a simulator build on every push.
+
+### Publishing to TestFlight from a Mac
 
 Requires a paid Apple Developer account connected in Xcode (Settings → Accounts) and an app record already created in App Store Connect for bundle id `com.dimazhuravlev.chpok`.
 

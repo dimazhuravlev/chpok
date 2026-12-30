@@ -1,0 +1,52 @@
+# Builds the app and uploads it to TestFlight. Run by hand: Actions →
+# TestFlight → Run workflow. Set-up and the secrets it needs: README, Release.
+name: TestFlight
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight
+
+jobs:
+  upload:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - name: Check the App Store Connect key
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          missing=0
+          for name in ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Secret $name is not set (Settings → Secrets and variables → Actions)"
+              missing=1
+            fi
+          done
+          if [[ -n "$ASC_KEY_P8" && "$ASC_KEY_P8" != *"BEGIN PRIVATE KEY"* ]]; then
+            echo "::error::Secret ASC_KEY_P8 must hold the whole text of the .p8 file, BEGIN and END lines included"
+            missing=1
+          fi
+          exit $missing
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install XcodeGen
+        run: brew install --quiet xcodegen
+      - name: Archive and upload
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_PATH: ${{ runner.temp }}/AuthKey.p8
+        run: |
+          trap 'rm -f "$ASC_KEY_PATH"' EXIT
+          (umask 077 && printf '%s\n' "$ASC_KEY_P8" > "$ASC_KEY_PATH")
+          unset ASC_KEY_P8
+          scripts/testflight.sh
