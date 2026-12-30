@@ -208,8 +208,12 @@ final class GameScene: SKScene {
     /// slides.
     private var trajectoryHand = HandDrawnLine(seed: 0)
     /// The predicted path `trajectoryNode` shows now, so a resting finger
-    /// doesn't redraw it every frame.
+    /// doesn't redraw it every frame, only for the next pose.
     private var drawnTrajectory: [Vec2]?
+    /// How long the line holds a pose before the next one: a barely visible
+    /// quiver, in the steps of a hand-drawn cartoon rather than a smooth
+    /// sway.
+    private let trajectoryPoseDuration: TimeInterval = 0.12
 
     // MARK: - Soft rubber (spec 47)
 
@@ -389,7 +393,7 @@ final class GameScene: SKScene {
         handleEvents()
         sync()
         jelly.step(dt)
-        updateTrajectory()
+        updateTrajectory(at: currentTime)
     }
 
     /// Spec 60: brings the aim line up to date every frame while the finger is
@@ -398,7 +402,7 @@ final class GameScene: SKScene {
     /// is ready to fire, or the finger is outside the area a shot can be
     /// aimed from — and for a straight shot (spec 65): the line is for bank shots only, a shot that
     /// doesn't bounce goes where the finger points anyway.
-    private func updateTrajectory() {
+    private func updateTrajectory(at currentTime: TimeInterval) {
         guard let aimPoint,
               let points = engine.predictedPath(toward: geometry.corePoint(aimPoint)),
               points.contains(where: Self.isOnWall),
@@ -408,8 +412,10 @@ final class GameScene: SKScene {
             trajectoryNode.isHidden = true
             return
         }
-        if points != drawnTrajectory {
+        let pose = Int(currentTime / trajectoryPoseDuration)
+        if points != drawnTrajectory || pose != trajectoryHand.pose {
             drawnTrajectory = points
+            trajectoryHand.pose = pose
             // The line turns only at the walls: a shot that reaches the
             // ceiling has one more point just short of it, a kink no hand
             // would draw.

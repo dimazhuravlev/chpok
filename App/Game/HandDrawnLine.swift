@@ -6,14 +6,18 @@ import CoreGraphics
 /// still turns exactly where the shot meets a wall, and its tip is exactly
 /// where the shot arrives.
 ///
-/// Everything is a function of `seed` and of the distance along a stretch,
-/// with nothing random per call: while the finger slides, the same stroke
-/// bends along instead of jittering from frame to frame.
+/// Everything is a function of `seed`, `pose` and the distance along a
+/// stretch, with nothing random per call: while the finger slides, the same
+/// stroke bends along instead of jittering from frame to frame. Only going
+/// through the poses makes it quiver, like a drawing traced anew for every
+/// frame of a cartoon.
 ///
 /// Lengths are scene units, a bubble being `GameConsts.bubbleSize` (32).
 struct HandDrawnLine {
     /// Picks the stroke: how far each stretch bows and where it trembles.
     let seed: UInt64
+    /// Which tracing of the stroke this is: each is off the others by a hair.
+    var pose = 0
 
     /// Clear space from the center of the ready bubble to where the pen is
     /// put down: a bubble's radius and about as much again.
@@ -27,7 +31,11 @@ struct HandDrawnLine {
     /// each as how far it strays and over what length.
     private static let drift: (size: CGFloat, length: CGFloat) = (1.1, 64)
     private static let shake: (size: CGFloat, length: CGFloat) = (0.45, 19)
-    /// The tremble dies out over this length toward both ends of a stretch.
+    /// The quiver: how far a pose strays from the stroke they all trace, over
+    /// what length, and how far it turns the sides of the arrowhead.
+    private static let quiver: (size: CGFloat, length: CGFloat) = (0.5, 24)
+    private static let arrowQuiver: CGFloat = 0.05
+    /// Tremble and quiver die out over this length toward both ends of a stretch.
     private static let steadyLength: CGFloat = 26
     /// How much thicker than the pen itself the line gets.
     private static let extraInk: CGFloat = 0.8
@@ -110,24 +118,27 @@ struct HandDrawnLine {
         let back = line.last { hypot($0.x - tip.x, $0.y - tip.y) >= Self.arrowRun } ?? line[0]
         let heading = atan2(back.y - tip.y, back.x - tip.x)
         func end(_ side: (length: CGFloat, angle: CGFloat), _ sign: CGFloat, _ index: Int) -> CGPoint {
-            let angle = heading + sign * (side.angle + Self.arrowSway * noise(.arrow, index, at: 0))
+            let angle = heading + sign * (side.angle + Self.arrowSway * noise(.arrow, index, at: 0)
+                + Self.arrowQuiver * noise(.arrowQuiver, index, at: CGFloat(pose)))
             return CGPoint(x: tip.x + side.length * cos(angle), y: tip.y + side.length * sin(angle))
         }
         return [end(Self.arrowLeft, -1, 0), tip, end(Self.arrowRight, 1, 1)]
     }
 
-    /// How far the hand trembles off stretch `index`, `s` along it. None at
+    /// How far the hand strays off stretch `index`, `s` along it. None at
     /// its ends, which are where the shot really bounces and arrives.
     private func tremble(_ index: Int, at s: CGFloat, of length: CGFloat) -> CGFloat {
         let t = max(0, min(1, min(s, length - s) / Self.steadyLength))
         return t * t * (3 - 2 * t) * (Self.drift.size * noise(.drift, index, at: s / Self.drift.length)
-            + Self.shake.size * noise(.shake, index, at: s / Self.shake.length))
+            + Self.shake.size * noise(.shake, index, at: s / Self.shake.length)
+            // Every pose has noise of its own; no line has 64 stretches.
+            + Self.quiver.size * noise(.quiver, index + pose * 64, at: s / Self.quiver.length))
     }
 
     // MARK: - Noise
 
     private enum Channel: UInt64 {
-        case bow, drift, shake, ink, arrow
+        case bow, drift, shake, ink, arrow, quiver, arrowQuiver
     }
 
     /// Smooth noise in -1...1: a value of its own at every whole `x`, eased
