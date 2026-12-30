@@ -1,0 +1,48 @@
+name: Temporary check
+on:
+  push:
+    branches: [claude/nice-wozniak-xo6fju]
+permissions:
+  contents: read
+jobs:
+  archive:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with: {persist-credentials: false}
+      - run: brew install --quiet xcodegen
+      - run: scripts/testflight.sh --archive-only
+      - name: Archive contents
+        run: |
+          plutil -p build/Chpok.xcarchive/Info.plist
+          plutil -p build/Chpok.xcarchive/Products/Applications/*.app/Info.plist | grep -E "Version|Identifier|DTXcode|DTPlatform|Encryption"
+          ls build/Chpok.xcarchive/Products/Applications/*.app build/Chpok.xcarchive/dSYMs
+      - name: Export without a key (must fail on the missing account, not on the archive)
+        run: |
+          cat > /tmp/o.plist <<P
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plist version="1.0"><dict><key>method</key><string>app-store-connect</string><key>destination</key><string>export</string><key>signingStyle</key><string>automatic</string><key>teamID</key><string>Z55ZV5538M</string></dict></plist>
+          P
+          xcodebuild -exportArchive -archivePath build/Chpok.xcarchive -exportOptionsPlist /tmp/o.plist -exportPath /tmp/e -allowProvisioningUpdates 2>&1 | tail -20 || true
+  aim:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+        with: {persist-credentials: false}
+      - run: brew install --quiet xcodegen
+      - run: scripts/build.sh
+      - name: Hold a finger on the board and record
+        run: |
+          UDID="$(scripts/sim-udid.sh)"
+          xcrun simctl bootstatus "$UDID" -b
+          mkdir -p shots
+          ( i=0; while true; do xcrun simctl io "$UDID" screenshot "shots/$(printf %04d $i).png" >/dev/null 2>&1; i=$((i+1)); sleep 0.4; done ) &
+          LOOP=$!
+          xcodebuild test -project BubbleShooter.xcodeproj -scheme BubbleShooter -destination "platform=iOS Simulator,id=$UDID" -derivedDataPath build/DerivedData -parallel-testing-enabled NO -only-testing:BubbleShooterUITests/AimLineCheck 2>&1 | tee test.log | grep -E "AIM|error:|Test Case|SUCCEEDED|FAILED" || true
+          kill $LOOP
+          ls shots | wc -l
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: shots, path: "shots/*.png", retention-days: 1}
