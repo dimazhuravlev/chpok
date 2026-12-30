@@ -188,59 +188,28 @@ final class GameScene: SKScene {
     /// otherwise.
     private var aimPoint: CGPoint?
     /// The predicted path of the shot (`GameEngine.predictedPath`), drawn
-    /// while the finger is down when the setting is on. Below the bubbles,
-    /// so it starts from under the ready bubble and ends under the one the
-    /// shot would land next to.
+    /// while the finger is down as a pen sketch (`HandDrawnLine`), an arrow
+    /// from just off the ready bubble to where the shot would arrive. Below
+    /// the bubbles.
     private lazy var trajectoryNode: SKShapeNode = {
         let node = SKShapeNode()
         node.zPosition = 5
         node.fillColor = .clear
-        // White, so the default shading in `trajectoryShader` is just the
-        // stroke's antialiasing coverage.
-        node.strokeColor = .white
         node.lineCap = .round
         node.lineJoin = .round
         node.isAntialiased = true
         node.isHidden = true
-        node.strokeShader = trajectoryShader
         return node
     }()
-    /// Thickness of the aim line, points on screen.
+    /// Thickness of the pen the aim line is drawn with, points on screen.
     private let trajectoryWidth: CGFloat = 1
-    /// How far before and after a bounce the line starts and ends its turn,
-    /// points on screen (spec 93): a small round instead of a sharp corner.
-    /// Set by length along the line, not by radius: a fixed radius at the
-    /// sharp corner of a flat shot started the turn far short of the wall,
-    /// and the zigzag looked narrower than the board.
-    private let trajectoryCornerCut: CGFloat = 4
-    /// Over this last stretch the line fades into the background, so it
-    /// doesn't end in a cut just short of the bubbles it would hit (scene
-    /// units; at most half the line).
-    private let trajectoryFade: CGFloat = GameConsts.bubbleSize * 3
-
-    /// Colors the stroke along its length: the line's color, mixed toward
-    /// the background over the last `u_fade` of the path (smoothstep), at
-    /// the default shading's antialiasing coverage. Both colors are opaque —
-    /// the line pre-blended over the flat background — so the corners at the
-    /// bounces, where the stroke overlaps itself, don't come out darker.
-    private lazy var trajectoryShader: SKShader = {
-        let shader = SKShader(source: """
-        void main() {
-            float coverage = SKDefaultShading().a;
-            float fade = min(u_fade, u_path_length * 0.5);
-            float t = clamp((u_path_length - v_path_distance) / max(fade, 0.0001), 0.0, 1.0);
-            t = t * t * (3.0 - 2.0 * t);
-            vec3 color = mix(u_background.rgb, u_line.rgb, t);
-            gl_FragColor = vec4(color * coverage, coverage);
-        }
-        """)
-        shader.uniforms = [
-            SKUniform(name: "u_fade", float: Float(trajectoryFade)),
-            SKUniform(name: "u_line", vectorFloat4: vector_float4(1, 1, 1, 1)),
-            SKUniform(name: "u_background", vectorFloat4: vector_float4(0, 0, 0, 1))
-        ]
-        return shader
-    }()
+    /// The hand behind the current aim line: a new one for every press, so
+    /// no two lines are quite the same, but the same one while the finger
+    /// slides.
+    private var trajectoryHand = HandDrawnLine(seed: 0)
+    /// The predicted path `trajectoryNode` shows now, so a resting finger
+    /// doesn't redraw it every frame.
+    private var drawnTrajectory: [Vec2]?
 
     // MARK: - Soft rubber (spec 47)
 
@@ -335,6 +304,8 @@ final class GameScene: SKScene {
     /// for the lift.
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         haptics.prepareForShot()
+        trajectoryHand = HandDrawnLine(seed: .random(in: .min ... .max))
+        drawnTrajectory = nil
         aimPoint = touches.first?.location(in: self)
     }
 
@@ -421,8 +392,8 @@ final class GameScene: SKScene {
         updateTrajectory()
     }
 
-    /// Spec 60: redraws the aim line every frame while the finger is down —
-    /// the board moves under it (new rows, matches) even when the finger
+    /// Spec 60: brings the aim line up to date every frame while the finger is
+    /// down — the board moves under it (new rows, matches) even when the finger
     /// doesn't. Always on (spec 78: no longer a setting). Hidden when nothing
     /// is ready to fire, or the finger is outside the area a shot can be
     /// aimed from — and for a straight shot (spec 65): the line is for bank shots only, a shot that
@@ -430,74 +401,41 @@ final class GameScene: SKScene {
     private func updateTrajectory() {
         guard let aimPoint,
               let points = engine.predictedPath(toward: geometry.corePoint(aimPoint)),
-              Self.bouncesOffWall(points),
-              let first = points.first,
+              points.contains(where: Self.isOnWall),
+              let first = points.first, let last = points.last,
               let ready = engine.readyBubble
         else {
             trajectoryNode.isHidden = true
             return
         }
-        let unitsPerPoint = (view?.contentScaleFactor ?? 1) / pixelsPerUnit
-        let scenePoints = points.map { geometry.scenePoint($0) }
-        let path = CGMutablePath()
-        path.move(to: geometry.scenePoint(first))
-        for i in scenePoints.indices.dropFirst().dropLast() {
-            let corner = scenePoints[i]
-            let radius = Self.cornerRadius(
-                from: scenePoints[i - 1], at: corner, to: scenePoints[i + 1],
-                cut: trajectoryCornerCut * unitsPerPoint
-            )
-            if radius > 0 {
-                path.addArc(tangent1End: corner, tangent2End: scenePoints[i + 1], radius: radius)
-            } else {
-                path.addLine(to: corner)
+        if points != drawnTrajectory {
+            drawnTrajectory = points
+            // The line turns only at the walls: a shot that reaches the
+            // ceiling has one more point just short of it, a kink no hand
+            // would draw.
+            // And the engine's last step can end past a wall, by about half
+            // a bubble, before the bubble snaps into its cell; the arrow
+            // stays on the board.
+            let tip = Vec2(x: min(max(last.x, GameConsts.leftBoardBorder), GameConsts.rightBoardBorder), y: last.y)
+            let corners = [first] + points.dropFirst().dropLast().filter(Self.isOnWall) + [tip]
+            let path = CGMutablePath()
+            for stroke in trajectoryHand.strokes(through: corners.map(geometry.scenePoint)) {
+                path.addLines(between: stroke)
             }
+            trajectoryNode.path = path
+            trajectoryNode.lineWidth = trajectoryWidth * (view?.contentScaleFactor ?? 1) / pixelsPerUnit
         }
-        if let last = scenePoints.last, scenePoints.count > 1 { path.addLine(to: last) }
-        trajectoryNode.path = path
-        updateTrajectoryColors(for: ready)
-        trajectoryNode.lineWidth = trajectoryWidth * unitsPerPoint
+        // The color of the bubble in the cannon, the one about to fly along
+        // the line, fully opaque (spec 91).
+        let color = Palette.color(for: ready.color)
+        if trajectoryNode.strokeColor != color { trajectoryNode.strokeColor = color }
         trajectoryNode.isHidden = false
     }
 
-    /// The radius that rounds the corner at `corner` starting `cut` before it
-    /// on each segment (or at the segment's half, if shorter). 0 for no
-    /// round — a corner that turns right back on itself.
-    private static func cornerRadius(from previous: CGPoint, at corner: CGPoint, to next: CGPoint,
-                                     cut: CGFloat) -> CGFloat {
-        let a = CGVector(dx: previous.x - corner.x, dy: previous.y - corner.y)
-        let b = CGVector(dx: next.x - corner.x, dy: next.y - corner.y)
-        let la = hypot(a.dx, a.dy), lb = hypot(b.dx, b.dy)
-        guard la > 0, lb > 0 else { return 0 }
-        let cosine = max(-1, min(1, (a.dx * b.dx + a.dy * b.dy) / (la * lb)))
-        let halfAngle = acos(cosine) / 2
-        guard halfAngle > 0.01 else { return 0 }
-        // The round meets each segment r / tan(half angle) from the corner.
-        return min(cut, min(la, lb) / 2) * tan(halfAngle)
-    }
-
-    /// Whether a `predictedPath` meets a wall: every bounce puts its point
-    /// exactly on one.
-    private static func bouncesOffWall(_ points: [Vec2]) -> Bool {
-        points.contains { $0.x == GameConsts.leftBoardBorder || $0.x == GameConsts.rightBoardBorder }
-    }
-
-    /// Feeds the shader the background and the line's color: the color of
-    /// the bubble in the cannon, the one about to fly it, fully opaque
-    /// (spec 91; a faint white or black before).
-    private func updateTrajectoryColors(for ready: Bubble) {
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0
-        Palette.background.getRed(&r, green: &g, blue: &b, alpha: nil)
-        var lr: CGFloat = 0, lg: CGFloat = 0, lb: CGFloat = 0
-        Palette.color(for: ready.color).getRed(&lr, green: &lg, blue: &lb, alpha: nil)
-        let line = vector_float4(Float(lr), Float(lg), Float(lb), 1)
-        let background = vector_float4(Float(r), Float(g), Float(b), 1)
-        if trajectoryShader.uniformNamed("u_line")?.vectorFloat4Value != line {
-            trajectoryShader.uniformNamed("u_line")?.vectorFloat4Value = line
-        }
-        if trajectoryShader.uniformNamed("u_background")?.vectorFloat4Value != background {
-            trajectoryShader.uniformNamed("u_background")?.vectorFloat4Value = background
-        }
+    /// Whether a point of a `predictedPath` is a bounce: every bounce puts
+    /// its point exactly on a wall.
+    private static func isOnWall(_ point: Vec2) -> Bool {
+        point.x == GameConsts.leftBoardBorder || point.x == GameConsts.rightBoardBorder
     }
 
     /// Creates missing bubble nodes, updates position/color of existing
