@@ -4,10 +4,12 @@ import SwiftUI
 /// 83), each in its set's colors on the current background (spec 80,
 /// `AppIconView`). The icon that rests in the middle, inside a ring that
 /// stays put, is the set in play: picked as it gets there, so the board
-/// behind the sheet repaints live as the icons go by. A long press on that
-/// middle icon opens the color editor (`onLongPressMiddle`, spec 96). Drag
-/// it, or tap an
-/// icon to bring it to the middle. Opens on the selected set.
+/// behind the sheet repaints live as the icons go by. The ring is a
+/// magnifying glass (spec 98): an icon is small all the way to the ring and
+/// large inside it, so one halfway under the edge shows both sizes at once,
+/// cut along the ring. A long press on the middle icon opens the color editor
+/// (`onLongPressMiddle`, spec 96). Drag it, or tap an icon to bring it to the
+/// middle. Opens on the selected set.
 ///
 /// Not a scroll view: the row is one number, `position` — which icon is in
 /// the middle, in icons, fractional between them — and only the icons
@@ -20,20 +22,25 @@ import SwiftUI
 struct IconCarousel: View {
     @ObservedObject private var store = PaletteStore.shared
 
+    /// The icon as seen through the lens: it fills the ring but for `ringGap`.
     static let iconSize: CGFloat = 72
+    /// The icon outside the lens, everywhere the same size.
+    private static let plainIconSize: CGFloat = 56
+    private static let magnification = iconSize / plainIconSize
     static let iconSpacing: CGFloat = 22
     private static let step = iconSize + iconSpacing
-    /// Icons away from the middle shrink and fade by up to this much, all of
-    /// it one icon out.
-    private static let sideShrink: CGFloat = 0.22
+    /// How much the icons outside the lens are faded.
     private static let sideFade: Double = 0.4
     /// Icons drawn either side of the middle: enough to fill out to the
     /// sheet's sides and a little past them.
     private static let reach = 3
+    /// The same for the lens: a neighbor is all that ever gets into it.
+    private static let lensReach = 1
     /// The furthest a fling carries on past where the finger let go, icons.
     private static let maxFling: Double = 6
-    /// Gap between the middle icon and the ring around the middle.
+    /// Gap between the middle icon and the outer edge of the ring around it.
     private static let ringGap: CGFloat = 5
+    private static let ringWidth: CGFloat = 2
     private static let settle = Animation.spring(response: 0.45, dampingFraction: 0.86)
     /// Finger travel within which a press is a tap.
     private static let tapSlop: CGFloat = 8
@@ -89,7 +96,7 @@ struct IconCarousel: View {
             .gesture(drag(width: geo.size.width))
         }
         .frame(maxWidth: .infinity)
-        .frame(height: Self.iconSize + 2 * (Self.ringGap + 2))
+        .frame(height: Self.iconSize + 2 * (Self.ringGap + Self.ringWidth))
         .overlay { ring.allowsHitTesting(false) }
     }
 
@@ -185,14 +192,35 @@ struct IconCarousel: View {
         return PaletteSet.all[(k % count + count) % count]
     }
 
-    /// Marks the middle, where the set in play rests.
+    /// Marks the middle, where the set in play rests: the lens's rim.
     private var ring: some View {
         let side = Self.iconSize + 2 * Self.ringGap
-        return RoundedRectangle(
-            cornerRadius: Self.iconSize * AppIconView.cornerRatio + Self.ringGap, style: .continuous
-        )
-        .strokeBorder(Color.primary, lineWidth: 2)
-        .frame(width: side, height: side)
+        return RoundedRectangle(cornerRadius: Self.ringCorner, style: .continuous)
+            .strokeBorder(Color.primary, lineWidth: Self.ringWidth)
+            .frame(width: side, height: side)
+    }
+
+    private static let ringCorner = iconSize * AppIconView.cornerRatio + ringGap
+
+    /// The lens's glass, in the middle of whatever it is drawn in. Its edge
+    /// runs under the middle of the ring's line, which hides the seam.
+    private struct Glass: Shape {
+        /// All but the glass instead, far enough out to cut nothing off the
+        /// row (to be filled even-odd).
+        var inverted = false
+
+        func path(in rect: CGRect) -> Path {
+            let inset = IconCarousel.ringWidth / 2
+            let side = IconCarousel.iconSize + 2 * (IconCarousel.ringGap - inset)
+            var path = Path(
+                roundedRect: CGRect(x: rect.midX - side / 2, y: rect.midY - side / 2, width: side, height: side),
+                cornerRadius: IconCarousel.ringCorner - inset, style: .continuous
+            )
+            if inverted {
+                path.addRect(rect.insetBy(dx: -2 * IconCarousel.step, dy: -IconCarousel.step))
+            }
+            return path
+        }
     }
 
     /// The icons around `position`, laid out from it. Animatable by
@@ -212,35 +240,52 @@ struct IconCarousel: View {
         }
 
         var body: some View {
+            ZStack {
+                // The row as it is, but for what the lens covers.
+                row(reach: IconCarousel.reach, step: IconCarousel.step) { k in
+                    let set = IconCarousel.set(at: k)
+                    AppIconView(set: set, size: IconCarousel.plainIconSize, colors: colors(set))
+                        .opacity(1 - IconCarousel.sideFade)
+                        // As large to a finger or VoiceOver as in the lens.
+                        .frame(width: IconCarousel.iconSize, height: IconCarousel.iconSize)
+                        .accessibilityElement()
+                        .accessibilityIdentifier("paletteSet.\(set.id)")
+                        .accessibilityLabel(Text(verbatim: set.name))
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityAddTraits(k == picked ? .isSelected : [])
+                        .accessibilityAction { onTap(k) }
+                }
+                .mask { Glass(inverted: true).fill(style: FillStyle(eoFill: true)) }
+
+                // The same row through the lens: everything, the way between
+                // the icons too, is larger around the lens's middle.
+                row(reach: IconCarousel.lensReach, step: IconCarousel.step * IconCarousel.magnification) { k in
+                    let set = IconCarousel.set(at: k)
+                    AppIconView(set: set, size: IconCarousel.iconSize, colors: colors(set))
+                }
+                .mask { Glass() }
+                .accessibilityHidden(true)
+            }
+        }
+
+        /// The icons up to `reach` either side of the middle one, `step`
+        /// apart.
+        private func row<Icon: View>(
+            reach: Int, step: CGFloat, @ViewBuilder icon: @escaping (Int) -> Icon
+        ) -> some View {
             let middle = Int(position.rounded())
             // Placed by `position`, not shifted by `offset`: an offset only
             // moves the drawing, leaving every icon's frame — what taps and
             // accessibility go by — piled up in the middle.
-            GeometryReader { geo in
-                ForEach((middle - IconCarousel.reach)...(middle + IconCarousel.reach), id: \.self) { k in
+            return GeometryReader { geo in
+                ForEach((middle - reach)...(middle + reach), id: \.self) { k in
                     icon(k)
                         .position(
-                            x: geo.size.width / 2 + CGFloat(Double(k) - position) * IconCarousel.step,
+                            x: geo.size.width / 2 + CGFloat(Double(k) - position) * step,
                             y: geo.size.height / 2
                         )
                 }
             }
         }
-
-        private func icon(_ k: Int) -> some View {
-            let set = IconCarousel.set(at: k)
-            let offset = Double(k) - position
-            let away = min(1, abs(offset))
-            return AppIconView(set: set, size: IconCarousel.iconSize, colors: colors(set))
-                .scaleEffect(1 - IconCarousel.sideShrink * away)
-                .opacity(1 - IconCarousel.sideFade * away)
-                .accessibilityElement()
-                .accessibilityIdentifier("paletteSet.\(set.id)")
-                .accessibilityLabel(Text(verbatim: set.name))
-                .accessibilityAddTraits(.isButton)
-                .accessibilityAddTraits(k == picked ? .isSelected : [])
-                .accessibilityAction { onTap(k) }
-        }
     }
 }
-
